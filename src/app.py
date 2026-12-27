@@ -224,7 +224,7 @@ class HindiDubApp:
         opts_row = tk.Frame(card, bg=CARD)
         opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 8))
         tk.Label(opts_row, text="Engine:", bg=CARD, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 6))
-        self.engine_var = tk.StringVar(value="Clone Original Voices (IndicF5)")
+        self.engine_var = tk.StringVar(value="Real Characters (IndicF5)")
         ttk.Combobox(
             opts_row, textvariable=self.engine_var,
             values=["Fast (Edge-TTS)", "Real Characters (IndicF5)", "Clone Original Voices (IndicF5)"],

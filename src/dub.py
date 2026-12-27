@@ -137,8 +137,20 @@ def prepare_input(inp):
 def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
     if srt.exists() and srt.stat().st_size > 20:
         return
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     import ctranslate2
     from faster_whisper import WhisperModel
+    # Decode via FFmpeg -> 16 kHz mono float32 numpy array (bypasses PyAV metadata_errors incompatibility)
+    tmp_16k = srt.with_name("whisper_16k.wav")
+    run(["ffmpeg", "-y", "-i", str(video), "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(tmp_16k)])
+    audio_16k, _ = sf.read(str(tmp_16k), dtype="float32")
+    if audio_16k.ndim > 1:
+        audio_16k = np.mean(audio_16k, axis=1)
+    try:
+        tmp_16k.unlink()
+    except OSError:
+        pass
+
     use_cuda = ctranslate2.get_cuda_device_count() > 0
     device = "cuda" if use_cuda else "cpu"
     ctype = "int8_float16" if use_cuda else "int8"
@@ -152,7 +164,7 @@ def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
             print(f"      Model {name} failed ({exc}); trying fallback...", flush=True)
     if model is None:
         raise RuntimeError("Could not load faster-whisper model.")
-    segs, info = model.transcribe(str(video), vad_filter=True, beam_size=5)
+    segs, info = model.transcribe(audio_16k, vad_filter=True, beam_size=5)
     if getattr(info, "language", None):
         print(f"      Detected language: {info.language}", flush=True)
     cues = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segs if s.text.strip()]

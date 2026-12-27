@@ -401,6 +401,33 @@ def gen_tts_indicf5(cues, tts_dir, profiles, speaker_refs=None):
         raise RuntimeError("IndicF5 bridge failed (check log above).")
 
 
+def _trim_silence(samples, sr, thresh_db=-42.0, pad_sec=0.04):
+    """Trim leading/trailing dead air from TTS clips so speech starts and ends tightly."""
+    mono = np.mean(samples, axis=1) if samples.ndim > 1 else samples
+    if mono.size < int(sr * 0.1):
+        return samples
+    thresh = float(10.0 ** (thresh_db / 20.0))
+    idx = np.where(np.abs(mono) > thresh)[0]
+    if idx.size == 0:
+        return samples
+    pad = int(sr * pad_sec)
+    s0 = max(0, int(idx[0]) - pad)
+    e0 = min(len(samples), int(idx[-1]) + pad)
+    return samples[s0:e0]
+
+
+def _atempo_chain(ratio):
+    """Build FFmpeg atempo filter chain supporting speed ratios > 2.0 safely."""
+    parts = []
+    r = float(ratio)
+    while r > 2.0:
+        parts.append("atempo=2.0")
+        r /= 2.0
+    if r > 1.02:
+        parts.append(f"atempo={r:.3f}")
+    return ",".join(parts)
+
+
 def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5=False):
     if out_wav.exists() and intervals_json.exists():
         print("[4/5] Using cached mastered Hindi voice track.")
@@ -417,20 +444,38 @@ def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5
         src_clip = src_dir / f"{i:05d}{src_ext}"
         if not src_clip.exists() or src_clip.stat().st_size < 200:
             continue
-        slot = (cues[i + 1]["start"] - c["start"] - 0.05) if i + 1 < len(cues) else (total_dur - c["start"])
-        slot = max(0.5, slot)
-        dur = get_duration(src_clip)
-        tempo = min(1.35, max(1.0, dur / slot)) if dur > slot else 1.0
+        slot = (cues[i + 1]["start"] - c["start"] - 0.06) if i + 1 < len(cues) else (total_dur - c["start"])
+        slot = max(0.35, slot)
+        # First decode & trim dead air so we only speed up actual speech
+        w_trim = wav_dir / f"{i:05d}_trim.wav"
         w = wav_dir / f"{i:05d}.wav"
         if not w.exists():
-            cmd = ["ffmpeg", "-y", "-i", str(src_clip), "-ar", str(SR), "-ac", "1"]
-            if tempo > 1.02:
-                cmd += ["-filter:a", f"atempo={tempo:.3f}"]
+            run(["ffmpeg", "-y", "-i", str(src_clip), "-ar", str(SR), "-ac", "1", str(w_trim)])
+            raw_s, raw_sr = sf.read(str(w_trim), dtype="float32")
+            trimmed = _trim_silence(raw_s, raw_sr)
+            sf.write(str(w_trim), trimmed, raw_sr, subtype="FLOAT")
+            dur = len(trimmed) / max(1, raw_sr)
+            tempo = min(2.25, max(1.0, dur / slot)) if dur > slot else 1.0
+            flt = _atempo_chain(tempo)
+            cmd = ["ffmpeg", "-y", "-i", str(w_trim), "-ar", str(SR), "-ac", "1"]
+            if flt:
+                cmd += ["-filter:a", flt]
             cmd.append(str(w))
             run(cmd)
+            try:
+                w_trim.unlink()
+            except OSError:
+                pass
         samples, file_sr = sf.read(str(w), dtype="float32")
         samples = resample_hq(samples, file_sr, SR)
         shaped = shape_voice_clip(samples, SR)
+        max_len = int(slot * SR)
+        if len(shaped) > max_len:
+            shaped = shaped[:max_len].copy()
+            fade_n = min(int(SR * 0.035), max(1, len(shaped) // 4))
+            if fade_n > 1:
+                ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+                shaped[-fade_n:] *= ramp[:, None] if shaped.ndim > 1 else ramp
         pos = int(c["start"] * SR)
         end = min(len(buf), pos + len(shaped))
         if end > pos:
@@ -530,8 +575,8 @@ def main():
     ap.add_argument("--whisper-model", default="large-v3-turbo", help="Whisper model (default: large-v3-turbo, fallback: medium)")
     ap.add_argument("--start", default="", help="Optional trim start time (e.g. 00:30 or 30)")
     ap.add_argument("--end", default="", help="Optional trim end time (e.g. 02:00 or 120)")
-    ap.add_argument("--bg-db", type=float, default=-6.0, help="Base background level in dB (default: -6.0)")
-    ap.add_argument("--duck-db", type=float, default=-12.0, help="Background ducking during speech in dB (default: -12.0)")
+    ap.add_argument("--bg-db", type=float, default=-2.0, help="Base background level in dB (default: -2.0)")
+    ap.add_argument("--duck-db", type=float, default=-5.0, help="Background ducking during speech in dB (default: -5.0)")
     args = ap.parse_args()
 
     start_sec = parse_time_arg(args.start)

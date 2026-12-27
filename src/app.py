@@ -199,9 +199,9 @@ class HindiDubApp:
         bg_hdr = tk.Frame(card, bg=CARD)
         bg_hdr.grid(row=2, column=1, sticky="ew", padx=(0, 14))
         tk.Label(bg_hdr, text="BG LEVEL", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left")
-        self.bg_val_lbl = tk.Label(bg_hdr, text="-6.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
+        self.bg_val_lbl = tk.Label(bg_hdr, text="-2.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
         self.bg_val_lbl.pack(side="right")
-        self.bg_db_var = tk.DoubleVar(value=-6.0)
+        self.bg_db_var = tk.DoubleVar(value=-2.0)
         ttk.Scale(
             card, from_=-24.0, to=0.0, orient="horizontal",
             variable=self.bg_db_var, style="Modern.Horizontal.TScale",
@@ -212,9 +212,9 @@ class HindiDubApp:
         dk_hdr = tk.Frame(card, bg=CARD)
         dk_hdr.grid(row=2, column=2, columnspan=2, sticky="ew")
         tk.Label(dk_hdr, text="DUCKING", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left")
-        self.dk_val_lbl = tk.Label(dk_hdr, text="-12.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
+        self.dk_val_lbl = tk.Label(dk_hdr, text="-5.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
         self.dk_val_lbl.pack(side="right")
-        self.duck_db_var = tk.DoubleVar(value=-12.0)
+        self.duck_db_var = tk.DoubleVar(value=-5.0)
         ttk.Scale(
             card, from_=-24.0, to=0.0, orient="horizontal",
             variable=self.duck_db_var, style="Modern.Horizontal.TScale",

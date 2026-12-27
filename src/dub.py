@@ -8,11 +8,11 @@ import edge_tts
 from audio_master import TARGET_SR as SR, master_mix, resample_hq, shape_voice_clip
 from voice_match import analyze_cues
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent
 WORK = BASE / "work"
 OUT = BASE / "output"
 INDICF5_PY = Path(r"C:\Paper_cut\.venv\Scripts\python.exe")
-INDICF5_BRIDGE = BASE / "indicf5_bridge.py"
+INDICF5_BRIDGE = BASE / "src" / "indicf5_bridge.py"
 
 
 def run(cmd, check=True):

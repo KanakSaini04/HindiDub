@@ -18,11 +18,11 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-BASE = Path(__file__).resolve().parent
-DUB_SCRIPT = BASE / "dub.py"
+BASE = Path(__file__).resolve().parent.parent
+DUB_SCRIPT = BASE / "src" / "dub.py"
 OUT_DIR = BASE / "output"
 WORK_DIR = BASE / "work"
-ICON_PATH = BASE / "hindidub.ico"
+ICON_PATH = BASE / "assets" / "hindidub.ico"
 PYTHON = BASE / ".venv" / "Scripts" / "python.exe"
 if not PYTHON.exists():
     PYTHON = Path(sys.executable)

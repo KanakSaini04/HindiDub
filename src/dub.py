@@ -503,11 +503,11 @@ def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5
         start_t = c["start"]
         if is_last:
             prev_end = voice_intervals[-1][1] if voice_intervals else 0.0
-            # Give the final line up to 0.5s extra breathing room if silence precedes it
-            if total_dur - start_t < 2.2:
-                start_t = max(prev_end + 0.08, start_t - 0.5)
-            slot = max(0.5, total_dur - start_t - 0.08)
-            max_tempo = 2.6
+            # Pull final line earlier (up to 1.2s, never overlapping previous line) so it finishes cleanly
+            if total_dur - start_t < 2.5:
+                start_t = max(prev_end + 0.08, start_t - 1.2)
+            slot = max(0.5, total_dur - start_t - 0.05)
+            max_tempo = 3.0
         else:
             slot = max(0.35, cues[i + 1]["start"] - start_t - 0.06)
             max_tempo = 2.25

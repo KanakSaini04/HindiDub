@@ -52,12 +52,23 @@ class HindiDubApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("HindiDub")
-        self.root.geometry("820x660")
-        self.root.minsize(700, 560)
+        w, h = 920, 700
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 20)}")
+        self.root.minsize(780, 600)
         self.root.configure(bg=BG)
         if ICON_PATH.exists():
             try:
                 self.root.iconbitmap(str(ICON_PATH))
+            except Exception:
+                pass
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                self.root.update_idletasks()
+                hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), ctypes.sizeof(ctypes.c_int))
             except Exception:
                 pass
 
@@ -97,19 +108,34 @@ class HindiDubApp:
             darkcolor=ACCENT,
             thickness=8,
         )
-        style.configure("TNotebook", background=BG, borderwidth=0)
+        style.configure(
+            "Modern.Horizontal.TScale",
+            background=CARD,
+            troughcolor=INPUT_BG,
+            bordercolor=BORDER,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            sliderthickness=14,
+        )
+        style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=[0, 0, 0, 0], lightcolor=BG, darkcolor=BG)
+        style.layout("TNotebook", [("TNotebook.client", {"sticky": "nswe"})])
         style.configure(
             "TNotebook.Tab",
-            background=PILL_IDLE,
+            background=BG,
             foreground=MUTED,
-            padding=(14, 6),
+            padding=(16, 8),
             borderwidth=0,
+            lightcolor=BG,
+            darkcolor=BG,
+            focuscolor=CARD,
             font=("Segoe UI", 9, "bold"),
         )
         style.map(
             "TNotebook.Tab",
-            background=[("selected", CARD)],
-            foreground=[("selected", TEXT)],
+            background=[("selected", CARD), ("active", PILL_IDLE)],
+            foreground=[("selected", TEXT), ("active", TEXT)],
+            lightcolor=[("selected", CARD)],
+            darkcolor=[("selected", CARD)],
         )
 
     def _build_ui(self) -> None:
@@ -176,12 +202,11 @@ class HindiDubApp:
         self.bg_val_lbl = tk.Label(bg_hdr, text="-6.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
         self.bg_val_lbl.pack(side="right")
         self.bg_db_var = tk.DoubleVar(value=-6.0)
-        tk.Scale(
-            card, from_=-24.0, to=0.0, resolution=0.5, orient="horizontal",
-            variable=self.bg_db_var, showvalue=False, bg=CARD, fg=TEXT,
-            troughcolor=INPUT_BG, highlightthickness=0, activebackground=ACCENT,
-            command=lambda v: self.bg_val_lbl.configure(text=f"{float(v):.1f} dB"),
-        ).grid(row=3, column=1, sticky="ew", pady=(2, 14), padx=(0, 14))
+        ttk.Scale(
+            card, from_=-24.0, to=0.0, orient="horizontal",
+            variable=self.bg_db_var, style="Modern.Horizontal.TScale",
+            command=lambda v: self.bg_val_lbl.configure(text=f"{round(float(v)*2)/2:.1f} dB"),
+        ).grid(row=3, column=1, sticky="ew", pady=(4, 14), padx=(0, 14))
 
         # Ducking Slider
         dk_hdr = tk.Frame(card, bg=CARD)
@@ -190,12 +215,11 @@ class HindiDubApp:
         self.dk_val_lbl = tk.Label(dk_hdr, text="-12.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
         self.dk_val_lbl.pack(side="right")
         self.duck_db_var = tk.DoubleVar(value=-12.0)
-        tk.Scale(
-            card, from_=-24.0, to=0.0, resolution=0.5, orient="horizontal",
-            variable=self.duck_db_var, showvalue=False, bg=CARD, fg=TEXT,
-            troughcolor=INPUT_BG, highlightthickness=0, activebackground=ACCENT,
-            command=lambda v: self.dk_val_lbl.configure(text=f"{float(v):.1f} dB"),
-        ).grid(row=3, column=2, columnspan=2, sticky="ew", pady=(2, 14))
+        ttk.Scale(
+            card, from_=-24.0, to=0.0, orient="horizontal",
+            variable=self.duck_db_var, style="Modern.Horizontal.TScale",
+            command=lambda v: self.dk_val_lbl.configure(text=f"{round(float(v)*2)/2:.1f} dB"),
+        ).grid(row=3, column=2, columnspan=2, sticky="ew", pady=(4, 14))
 
         opts_row = tk.Frame(card, bg=CARD)
         opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 8))

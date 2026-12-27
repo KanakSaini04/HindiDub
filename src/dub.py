@@ -507,7 +507,7 @@ def main():
     ap = argparse.ArgumentParser(description="Free Hindi Video Dubber with Studio Mastering")
     ap.add_argument("input", help="YouTube URL or local video path")
     ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Default/fallback Edge-TTS Hindi voice")
-    ap.add_argument("--engine", choices=["edge", "indicf5", "clone"], default="edge", help="Voice engine: edge (fast), indicf5 (Audio_System seeds), or clone (clone original characters)")
+    ap.add_argument("--engine", choices=["edge", "indicf5", "clone"], default="clone", help="Voice engine: clone (default, clone original characters), indicf5 (Audio_System seeds), or edge (fast)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", default=True, help="Strip original speech with audio-separator (default: ON)")
     ap.add_argument("--keep-original-vocals", action="store_true", help="Skip vocal separation and mix over ducked original audio")

@@ -485,7 +485,9 @@ def main():
         sys.exit("No subtitles found to translate.")
 
     hi_cues = translate_cues(cues, wdir / "hi_cues.json")
-    hi_srt = OUT / f"{name}.hi.srt"
+    subs_dir = OUT / "subtitles"
+    subs_dir.mkdir(parents=True, exist_ok=True)
+    hi_srt = subs_dir / f"{name}.hi.srt"
     write_srt(hi_cues, hi_srt)
 
     raw_bg = extract_background(video, wdir, separate_vocals=False)

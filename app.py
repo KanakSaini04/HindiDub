@@ -197,12 +197,20 @@ class HindiDubApp:
             command=lambda v: self.dk_val_lbl.configure(text=f"{float(v):.1f} dB"),
         ).grid(row=3, column=2, columnspan=2, sticky="ew", pady=(2, 14))
 
+        opts_row = tk.Frame(card, bg=CARD)
+        opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 12))
+        self.auto_voice_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            opts_row, text="Auto-match voices (girl/male/elder + emotion)",
+            variable=self.auto_voice_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
+            activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 18))
         self.sep_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
-            card, text="Strip original speech (--separate-vocals, cleanest audio, slower)",
+            opts_row, text="Strip original speech (slower, cleanest)",
             variable=self.sep_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
-        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 12))
+        ).pack(side="left")
 
         # Step Pills + Progress Bar
         pill_row = tk.Frame(card, bg=CARD)
@@ -446,6 +454,8 @@ class HindiDubApp:
             "--bg-db", f"{float(self.bg_db_var.get()):.1f}",
             "--duck-db", f"{float(self.duck_db_var.get()):.1f}",
         ]
+        if not self.auto_voice_var.get():
+            cmd.append("--no-auto-voice")
         if self.sep_var.get():
             cmd.append("--separate-vocals")
 

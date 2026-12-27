@@ -6,6 +6,7 @@ from deep_translator import GoogleTranslator
 import edge_tts
 
 from audio_master import TARGET_SR as SR, master_mix, resample_hq, shape_voice_clip
+from voice_match import analyze_cues
 
 BASE = Path(r"C:\HindiDub")
 WORK = BASE / "work"
@@ -181,21 +182,25 @@ def translate_cues(cues, cache_json):
     return out
 
 
-async def gen_tts_all(cues, tts_dir, voice):
+async def gen_tts_all(cues, tts_dir, voice, profiles=None):
     tts_dir.mkdir(exist_ok=True)
     sem = asyncio.Semaphore(4)
     done = 0
 
-    async def one(idx, text):
+    async def one(idx, text, prof):
         nonlocal done
         mp3 = tts_dir / f"{idx:05d}.mp3"
         if mp3.exists() and mp3.stat().st_size > 200:
             done += 1
             return
+        v = prof["voice"] if prof else voice
+        rate = prof.get("rate", "+0%") if prof else "+0%"
+        pitch = prof.get("pitch", "+0Hz") if prof else "+0Hz"
+        vol = prof.get("volume", "+0%") if prof else "+0%"
         async with sem:
             for attempt in range(4):
                 try:
-                    await edge_tts.Communicate(text, voice).save(str(mp3))
+                    await edge_tts.Communicate(text, v, rate=rate, pitch=pitch, volume=vol).save(str(mp3))
                     break
                 except Exception:
                     await asyncio.sleep(1.5 * (attempt + 1))
@@ -203,7 +208,7 @@ async def gen_tts_all(cues, tts_dir, voice):
         if done % 10 == 0 or done == len(cues):
             print(f"      TTS {done}/{len(cues)}", flush=True)
 
-    await asyncio.gather(*(one(i, c["text"]) for i, c in enumerate(cues)))
+    await asyncio.gather(*(one(i, c["text"], profiles[i] if profiles else None) for i, c in enumerate(cues)))
     print()
 
 
@@ -279,7 +284,8 @@ def extract_background(video, wdir, separate_vocals=False):
 def main():
     ap = argparse.ArgumentParser(description="Free Hindi Video Dubber with Studio Mastering")
     ap.add_argument("input", help="YouTube URL or local video path")
-    ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Edge-TTS Hindi voice")
+    ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Default/fallback Edge-TTS Hindi voice")
+    ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", help="Strip original speech with audio-separator (slower, cleanest dub)")
     ap.add_argument("--bg-db", type=float, default=-6.0, help="Base background level in dB (default: -6.0)")
     ap.add_argument("--duck-db", type=float, default=-12.0, help="Background ducking during speech in dB (default: -12.0)")
@@ -297,14 +303,22 @@ def main():
     hi_srt = OUT / f"{name}.hi.srt"
     write_srt(hi_cues, hi_srt)
 
-    print(f"[3/5] Generating Hindi voiceover ({args.voice})...")
-    asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice))
+    raw_bg = extract_background(video, wdir, separate_vocals=False)
+    profiles = None
+    if not args.no_auto_voice:
+        print("[3/5] Analyzing speaker gender, age & emotion...")
+        profiles = analyze_cues(raw_bg, hi_cues, fallback_voice=args.voice)
+        (wdir / "voice_profiles.json").write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    mode_lbl = "auto-matched" if profiles else args.voice
+    print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
+    asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
 
     total_dur = get_duration(video)
     dub_wav = wdir / "dub_hindi_44k.wav"
     voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, wdir / "voice_intervals.json")
 
-    bg_wav = extract_background(video, wdir, separate_vocals=args.separate_vocals)
+    bg_wav = extract_background(video, wdir, separate_vocals=args.separate_vocals) if args.separate_vocals else raw_bg
     master_wav = wdir / "master_hindi.wav"
     print("[5/5] Mastering (-14.5 LUFS / -1.5 dBTP, ducking, glue)...")
     master_mix(bg_wav, dub_wav, voice_intervals, master_wav, bg_base_db=args.bg_db, duck_db=args.duck_db)

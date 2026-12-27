@@ -198,7 +198,7 @@ class HindiDubApp:
         ).grid(row=3, column=2, columnspan=2, sticky="ew", pady=(2, 14))
 
         opts_row = tk.Frame(card, bg=CARD)
-        opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 12))
+        opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 8))
         tk.Label(opts_row, text="Engine:", bg=CARD, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 6))
         self.engine_var = tk.StringVar(value="Fast (Edge-TTS)")
         ttk.Combobox(
@@ -219,9 +219,28 @@ class HindiDubApp:
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
         ).pack(side="left")
 
+        trim_row = tk.Frame(card, bg=CARD)
+        trim_row.grid(row=5, column=0, columnspan=4, sticky="w", pady=(0, 12))
+        tk.Label(trim_row, text="TRIM (optional):", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
+        tk.Label(trim_row, text="Start", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+        self.start_var = tk.StringVar(value="")
+        tk.Entry(
+            trim_row, textvariable=self.start_var, bg=INPUT_BG, fg=TEXT,
+            insertbackground=TEXT, relief="flat", width=8, font=("Segoe UI", 9),
+            highlightbackground=BORDER, highlightthickness=1,
+        ).pack(side="left", ipady=3, padx=(0, 12))
+        tk.Label(trim_row, text="End", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+        self.end_var = tk.StringVar(value="")
+        tk.Entry(
+            trim_row, textvariable=self.end_var, bg=INPUT_BG, fg=TEXT,
+            insertbackground=TEXT, relief="flat", width=8, font=("Segoe UI", 9),
+            highlightbackground=BORDER, highlightthickness=1,
+        ).pack(side="left", ipady=3, padx=(0, 10))
+        tk.Label(trim_row, text="e.g. 00:10 to 01:30 (leave blank for full video)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+
         # Step Pills + Progress Bar
         pill_row = tk.Frame(card, bg=CARD)
-        pill_row.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+        pill_row.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 6))
         for i, label in enumerate(STEPS):
             lbl = tk.Label(
                 pill_row, text=label, bg=PILL_IDLE, fg=MUTED,
@@ -233,11 +252,11 @@ class HindiDubApp:
         self.progress = ttk.Progressbar(
             card, style="Dub.Horizontal.TProgressbar", mode="determinate", maximum=100, value=0
         )
-        self.progress.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 14))
+        self.progress.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(0, 14))
 
         # Actions
         btn_row = tk.Frame(card, bg=CARD)
-        btn_row.grid(row=7, column=0, columnspan=4, sticky="ew")
+        btn_row.grid(row=8, column=0, columnspan=4, sticky="ew")
 
         self.go_btn = tk.Button(
             btn_row, text="Start Dub", command=self._toggle_run,
@@ -467,6 +486,10 @@ class HindiDubApp:
             cmd.append("--no-auto-voice")
         if self.sep_var.get():
             cmd.append("--separate-vocals")
+        if self.start_var.get().strip():
+            cmd.extend(["--start", self.start_var.get().strip()])
+        if self.end_var.get().strip():
+            cmd.extend(["--end", self.end_var.get().strip()])
 
         self._clear_log()
         self._set_step(1)

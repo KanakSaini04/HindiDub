@@ -319,6 +319,50 @@ def extract_background(video, wdir, separate_vocals=False):
     return raw_bg
 
 
+def parse_time_arg(val):
+    """Parse seconds (e.g. '90') or HH:MM:SS / MM:SS (e.g. '01:30') to float seconds."""
+    if not val:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    parts = s.split(":")
+    try:
+        if len(parts) == 1:
+            sec = float(parts[0])
+        elif len(parts) == 2:
+            sec = int(parts[0]) * 60 + float(parts[1])
+        elif len(parts) == 3:
+            sec = int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        else:
+            raise ValueError()
+    except ValueError:
+        sys.exit(f"Invalid time format: {val!r} (use seconds like 90 or MM:SS like 01:30)")
+    return max(0.0, sec)
+
+
+def trim_video(video, wdir, start_sec, end_sec):
+    """Trim source video into a dedicated clip work folder before dubbing."""
+    tag = hashlib.md5(f"{start_sec}_{end_sec}".encode()).hexdigest()[:6]
+    clip_dir = wdir / f"trim_{tag}"
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    clip_mp4 = clip_dir / "clip.mp4"
+    if not clip_mp4.exists():
+        print(f"[1/5] Trimming video ({start_sec or 0:.1f}s -> {end_sec if end_sec is not None else 'end'})...", flush=True)
+        cmd = ["ffmpeg", "-y"]
+        if start_sec is not None and start_sec > 0:
+            cmd += ["-ss", f"{start_sec:.3f}"]
+        cmd += ["-i", str(video)]
+        if end_sec is not None:
+            dur = end_sec - (start_sec or 0.0)
+            if dur <= 0.5:
+                sys.exit("End time must be greater than start time.")
+            cmd += ["-t", f"{dur:.3f}"]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", str(clip_mp4)]
+        run(cmd)
+    return clip_dir, clip_mp4, clip_dir / "source.srt"
+
+
 def main():
     ap = argparse.ArgumentParser(description="Free Hindi Video Dubber with Studio Mastering")
     ap.add_argument("input", help="YouTube URL or local video path")
@@ -326,12 +370,22 @@ def main():
     ap.add_argument("--engine", choices=["edge", "indicf5"], default="edge", help="Voice engine: edge (fast) or indicf5 (real multi-character voices from Audio_System)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", help="Strip original speech with audio-separator (slower, cleanest dub)")
+    ap.add_argument("--start", default="", help="Optional trim start time (e.g. 00:30 or 30)")
+    ap.add_argument("--end", default="", help="Optional trim end time (e.g. 02:00 or 120)")
     ap.add_argument("--bg-db", type=float, default=-6.0, help="Base background level in dB (default: -6.0)")
     ap.add_argument("--duck-db", type=float, default=-12.0, help="Background ducking during speech in dB (default: -12.0)")
     args = ap.parse_args()
 
+    start_sec = parse_time_arg(args.start)
+    end_sec = parse_time_arg(args.end)
+
     OUT.mkdir(parents=True, exist_ok=True)
     wdir, video, srt, name = prepare_input(args.input)
+    if start_sec is not None or end_sec is not None:
+        wdir, video, srt = trim_video(video, wdir, start_sec, end_sec)
+        s_lbl = str(int(start_sec or 0))
+        e_lbl = str(int(end_sec)) if end_sec is not None else "end"
+        name = f"{name}_{s_lbl}s-{e_lbl}s"
     transcribe_if_needed(video, srt)
 
     cues = clean_and_merge(parse_srt(srt))

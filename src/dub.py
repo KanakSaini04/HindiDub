@@ -134,10 +134,31 @@ def prepare_input(inp):
         return wdir, src, wdir / "source.srt", safe_name(src.stem)
 
 
+def _add_nvidia_dll_dirs():
+    """Expose pip-installed nvidia/*/bin DLLs (cuBLAS/cuDNN) to ctranslate2 on Windows."""
+    import site
+    roots = list(site.getsitepackages()) + [site.getusersitepackages()]
+    for root in roots:
+        nvidia_dir = Path(root) / "nvidia"
+        if not nvidia_dir.is_dir():
+            continue
+        for bin_dir in nvidia_dir.glob("*/bin"):
+            if bin_dir.is_dir():
+                b = str(bin_dir)
+                if b not in os.environ.get("PATH", ""):
+                    os.environ["PATH"] = b + os.pathsep + os.environ.get("PATH", "")
+                if hasattr(os, "add_dll_directory"):
+                    try:
+                        os.add_dll_directory(b)
+                    except OSError:
+                        pass
+
+
 def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
     if srt.exists() and srt.stat().st_size > 20:
         return
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    _add_nvidia_dll_dirs()
     import ctranslate2
     from faster_whisper import WhisperModel
     # Decode via FFmpeg -> 16 kHz mono float32 numpy array (bypasses PyAV metadata_errors incompatibility)
@@ -152,19 +173,26 @@ def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
         pass
 
     use_cuda = ctranslate2.get_cuda_device_count() > 0
-    device = "cuda" if use_cuda else "cpu"
-    ctype = "int8_float16" if use_cuda else "int8"
-    model = None
+    attempts = []
     for name in (model_name, "medium"):
+        if use_cuda:
+            attempts.append((name, "cuda", "int8_float16"))
+        attempts.append((name, "cpu", "int8"))
+
+    segs = info = None
+    last_exc = None
+    for name, device, ctype in attempts:
         try:
-            print(f"[1/5] No captions found — running faster-whisper ({name})...", flush=True)
+            print(f"[1/5] No captions found — running faster-whisper ({name}, {device})...", flush=True)
             model = WhisperModel(name, device=device, compute_type=ctype)
+            segs_gen, info = model.transcribe(audio_16k, vad_filter=True, beam_size=5)
+            segs = list(segs_gen)
             break
         except Exception as exc:
-            print(f"      Model {name} failed ({exc}); trying fallback...", flush=True)
-    if model is None:
-        raise RuntimeError("Could not load faster-whisper model.")
-    segs, info = model.transcribe(audio_16k, vad_filter=True, beam_size=5)
+            last_exc = exc
+            print(f"      Whisper ({name}, {device}) failed ({exc}); trying fallback...", flush=True)
+    if segs is None:
+        raise RuntimeError(f"Could not run faster-whisper: {last_exc}")
     if getattr(info, "language", None):
         print(f"      Detected language: {info.language}", flush=True)
     cues = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segs if s.text.strip()]

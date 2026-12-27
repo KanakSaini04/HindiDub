@@ -99,12 +99,28 @@ def get_duration(media_path):
     return float(r.stdout.strip())
 
 
+def _extract_yt_id(url):
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})", url)
+    return m.group(1) if m else None
+
+
 def prepare_input(inp):
     is_url = inp.startswith(("http://", "https://"))
     if is_url:
-        print("[1/5] Fetching video info...")
-        info = json.loads(run([sys.executable, "-m", "yt_dlp", "--dump-single-json", "--no-playlist", inp]).stdout)
-        vid = info.get("id") or hashlib.md5(inp.encode()).hexdigest()[:10]
+        vid_guess = _extract_yt_id(inp)
+        cached_video = (WORK / vid_guess / "video.mp4") if vid_guess else None
+        if cached_video and cached_video.exists() and cached_video.stat().st_size > 10000:
+            wdir = WORK / vid_guess
+            print(f"[1/5] Using cached video: {vid_guess}", flush=True)
+            return wdir, cached_video, wdir / "source.srt", safe_name(vid_guess)
+        print("[1/5] Fetching video info...", flush=True)
+        res = run([sys.executable, "-m", "yt_dlp", "--dump-single-json", "--no-playlist", inp], check=False)
+        if res.returncode != 0:
+            msg = (res.stderr or res.stdout or "").strip().splitlines()
+            tail = msg[-1] if msg else "yt-dlp failed"
+            raise RuntimeError(f"Could not fetch video info: {tail}")
+        info = json.loads(res.stdout)
+        vid = info.get("id") or vid_guess or hashlib.md5(inp.encode()).hexdigest()[:10]
         name = safe_name(info.get("title") or vid)
         wdir = WORK / vid
         wdir.mkdir(parents=True, exist_ok=True)

@@ -269,6 +269,10 @@ class HindiDubApp:
             bg=PILL_IDLE, fg=TEXT, relief="flat", font=("Segoe UI", 8), padx=10, pady=3, cursor="hand2",
         ).pack(side="right")
         tk.Button(
+            r_bar, text="Show in Folder", command=self._reveal_selected,
+            bg=PILL_IDLE, fg=TEXT, relief="flat", font=("Segoe UI", 8), padx=10, pady=3, cursor="hand2",
+        ).pack(side="right", padx=(0, 6))
+        tk.Button(
             r_bar, text="Play Selected", command=self._play_selected,
             bg=PILL_IDLE, fg=TEXT, relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=3, cursor="hand2",
         ).pack(side="right", padx=(0, 6))
@@ -340,6 +344,14 @@ class HindiDubApp:
         if path.exists():
             os.startfile(str(path))
 
+    def _reveal_selected(self) -> None:
+        sel = self.recent_list.curselection()
+        path = self.recent_paths[sel[0]] if sel else self.last_output
+        if path and path.exists():
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            self._open_output()
+
     def _play_latest(self) -> None:
         self._refresh_recent()
         if self.last_output and self.last_output.exists():
@@ -374,6 +386,18 @@ class HindiDubApp:
         m = re.search(r"\[([1-5])/5\]", text)
         if m:
             self._set_step(int(m.group(1)))
+        mt = re.search(r"Translated\s+(\d+)/(\d+)", text)
+        if mt and int(mt.group(2)) > 0:
+            ratio = int(mt.group(1)) / int(mt.group(2))
+            self.progress["value"] = 20 + ratio * 20
+        mv = re.search(r"TTS\s+(\d+)/(\d+)", text)
+        if mv and int(mv.group(2)) > 0:
+            ratio = int(mv.group(1)) / int(mv.group(2))
+            self.progress["value"] = 40 + ratio * 25
+        if "Mastering" in text:
+            self.progress["value"] = 85
+        elif "Saving " in text:
+            self.progress["value"] = 95
 
     def _clear_log(self) -> None:
         self.log.configure(state="normal")

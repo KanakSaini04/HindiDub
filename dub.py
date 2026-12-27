@@ -175,7 +175,7 @@ def translate_cues(cues, cache_json):
                     translated.append(t)
         for c, hi in zip(chunk, translated):
             out.append({"start": c["start"], "end": c["end"], "text": hi})
-        print(f"      Translated {min(i + batch_size, len(cues))}/{len(cues)}", end="\r")
+        print(f"      Translated {min(i + batch_size, len(cues))}/{len(cues)}", flush=True)
     print()
     cache_json.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     return out
@@ -200,8 +200,8 @@ async def gen_tts_all(cues, tts_dir, voice):
                 except Exception:
                     await asyncio.sleep(1.5 * (attempt + 1))
         done += 1
-        if done % 15 == 0 or done == len(cues):
-            print(f"      TTS {done}/{len(cues)}", end="\r")
+        if done % 10 == 0 or done == len(cues):
+            print(f"      TTS {done}/{len(cues)}", flush=True)
 
     await asyncio.gather(*(one(i, c["text"]) for i, c in enumerate(cues)))
     print()

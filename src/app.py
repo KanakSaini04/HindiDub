@@ -227,8 +227,8 @@ class HindiDubApp:
         self.engine_var = tk.StringVar(value="Fast (Edge-TTS)")
         ttk.Combobox(
             opts_row, textvariable=self.engine_var,
-            values=["Fast (Edge-TTS)", "Real Characters (IndicF5)"],
-            state="readonly", width=24, font=("Segoe UI", 9),
+            values=["Fast (Edge-TTS)", "Real Characters (IndicF5)", "Clone Original Voices (IndicF5)"],
+            state="readonly", width=29, font=("Segoe UI", 9),
         ).pack(side="left", padx=(0, 16))
         self.auto_voice_var = tk.BooleanVar(value=True)
         tk.Checkbutton(
@@ -504,7 +504,10 @@ class HindiDubApp:
             "--bg-db", f"{float(self.bg_db_var.get()):.1f}",
             "--duck-db", f"{float(self.duck_db_var.get()):.1f}",
         ]
-        if "IndicF5" in self.engine_var.get():
+        eng = self.engine_var.get()
+        if "Clone" in eng:
+            cmd.extend(["--engine", "clone"])
+        elif "IndicF5" in eng:
             cmd.extend(["--engine", "indicf5"])
         if not self.auto_voice_var.get():
             cmd.append("--no-auto-voice")

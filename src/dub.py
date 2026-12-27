@@ -304,8 +304,49 @@ async def gen_tts_all(cues, tts_dir, voice, profiles=None):
     print()
 
 
-def gen_tts_indicf5(cues, tts_dir, profiles):
-    """Generate Hindi lines using read-only Audio_System IndicF5 multi-character seeds."""
+def build_speaker_refs(source_audio, src_cues, profiles, refs_dir):
+    """Extract the cleanest solo reference clip per locked speaker for zero-shot IndicF5 cloning."""
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    audio, sr = sf.read(str(source_audio), dtype="float32")
+    if audio.ndim > 1:
+        audio = np.mean(audio, axis=1)
+    by_spk = {}
+    for i, c in enumerate(src_cues):
+        p = profiles[i] if profiles and i < len(profiles) else {}
+        spk_id = p.get("speaker_id", "SPK_0")
+        s_idx = max(0, int(c["start"] * sr))
+        e_idx = min(len(audio), int(c["end"] * sr))
+        seg = audio[s_idx:e_idx]
+        dur = (e_idx - s_idx) / max(1, sr)
+        if dur < 1.2 or seg.size < int(sr * 1.0):
+            continue
+        rms = float(np.sqrt(np.mean(seg * seg) + 1e-12))
+        dur_score = max(0.2, 1.0 - abs(min(dur, 9.0) - 5.5) / 6.0)
+        score = rms * dur_score
+        if spk_id not in by_spk or score > by_spk[spk_id][0]:
+            by_spk[spk_id] = (score, seg[:int(sr * 9.0)], c["text"].strip())
+    refs = {}
+    for spk_id, (_, seg, txt) in by_spk.items():
+        if not txt:
+            continue
+        seg24 = resample_hq(seg, sr, 24000) if sr != 24000 else seg
+        fade_n = min(int(24000 * 0.02), max(1, len(seg24) // 8))
+        if fade_n > 1:
+            ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+            seg24[:fade_n] *= ramp
+            seg24[-fade_n:] *= ramp[::-1]
+        peak = float(np.max(np.abs(seg24))) if seg24.size else 0.0
+        if peak > 0.9:
+            seg24 = seg24 * (0.88 / peak)
+        ref_wav = refs_dir / f"{spk_id}.wav"
+        sf.write(str(ref_wav), seg24, 24000, subtype="PCM_16")
+        refs[spk_id] = {"ref_audio": str(ref_wav), "ref_text": txt}
+    print(f"      Prepared {len(refs)} character voice sample(s) for cloning.", flush=True)
+    return refs
+
+
+def gen_tts_indicf5(cues, tts_dir, profiles, speaker_refs=None):
+    """Generate Hindi lines using IndicF5 (locked Audio_System seeds or cloned character voices)."""
     if not INDICF5_PY.exists() or not INDICF5_BRIDGE.exists():
         raise RuntimeError(f"IndicF5 bridge not available ({INDICF5_PY} / {INDICF5_BRIDGE})")
     raw_dir = tts_dir / "indicf5_raw"
@@ -313,13 +354,19 @@ def gen_tts_indicf5(cues, tts_dir, profiles):
     jobs = []
     for i, c in enumerate(cues):
         p = profiles[i] if profiles else {}
-        jobs.append({
+        spk_id = p.get("speaker_id", "SPK_0")
+        job = {
             "text": c["text"],
             "out_wav": str(raw_dir / f"{i:05d}.wav"),
             "tag": p.get("tag", "male"),
             "emotion": p.get("emotion", "neutral"),
             "voice": p.get("voice", ""),
-        })
+            "speaker_id": spk_id,
+        }
+        if speaker_refs and spk_id in speaker_refs:
+            job["ref_audio"] = speaker_refs[spk_id]["ref_audio"]
+            job["ref_text"] = speaker_refs[spk_id]["ref_text"]
+        jobs.append(job)
     jobs_file = tts_dir / "indicf5_jobs.json"
     jobs_file.write_text(json.dumps({"items": jobs}, ensure_ascii=False, indent=2), encoding="utf-8")
     proc = subprocess.Popen(
@@ -400,6 +447,9 @@ def extract_background(video, wdir, separate_vocals=False):
         sep = Separator(output_dir=str(sep_dir), output_format="WAV")
         sep.load_model("UVR-MDX-NET-Inst_HQ_3.onnx")
         outputs = sep.separate(str(raw_bg))
+        vocals = next((sep_dir / f for f in outputs if "(vocals)" in f.lower() or ("vocal" in f.lower() and "no_vocal" not in f.lower())), None)
+        if vocals and vocals.exists():
+            shutil.copy(vocals, wdir / "vocals_only.wav")
         inst = next((sep_dir / f for f in outputs if "instrumental" in f.lower() or "no_vocals" in f.lower()), None)
         if inst and inst.exists():
             shutil.copy(inst, inst_wav)
@@ -457,7 +507,7 @@ def main():
     ap = argparse.ArgumentParser(description="Free Hindi Video Dubber with Studio Mastering")
     ap.add_argument("input", help="YouTube URL or local video path")
     ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Default/fallback Edge-TTS Hindi voice")
-    ap.add_argument("--engine", choices=["edge", "indicf5"], default="edge", help="Voice engine: edge (fast) or indicf5 (real multi-character voices from Audio_System)")
+    ap.add_argument("--engine", choices=["edge", "indicf5", "clone"], default="edge", help="Voice engine: edge (fast), indicf5 (Audio_System seeds), or clone (clone original characters)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", default=True, help="Strip original speech with audio-separator (default: ON)")
     ap.add_argument("--keep-original-vocals", action="store_true", help="Skip vocal separation and mix over ducked original audio")
@@ -497,27 +547,42 @@ def main():
         hi_srt = subs_dir / f"{name}.hi.srt"
         write_srt(hi_cues, hi_srt)
 
+        use_f5 = args.engine in ("indicf5", "clone")
+        is_clone = args.engine == "clone"
         profiles = None
-        if not args.no_auto_voice or args.engine == "indicf5":
+        if not args.no_auto_voice or use_f5:
             print("[3/5] Analyzing speaker gender, age & emotion...")
             profiles = analyze_cues(raw_bg, hi_cues, fallback_voice=args.voice)
             (wdir / "voice_profiles.json").write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        use_f5 = args.engine == "indicf5"
-        if use_f5:
+        bg_ready = None
+        if is_clone:
+            bg_ready = sep_future.result() if sep_future else raw_bg
+            sep_future = None
+            vox_wav = wdir / "vocals_only.wav"
+            ref_src = vox_wav if vox_wav.exists() else raw_bg
+            print(f"[3/5] Cloning original character voices from {ref_src.name}...")
+            speaker_refs = build_speaker_refs(ref_src, cues, profiles, wdir / "clone_refs")
+            gen_tts_indicf5(hi_cues, wdir / "tts_clone", profiles, speaker_refs=speaker_refs)
+            tts_used = wdir / "tts_clone"
+        elif use_f5:
             print("[3/5] Generating Hindi voiceover (IndicF5 multi-character)...")
             gen_tts_indicf5(hi_cues, wdir / "tts", profiles)
+            tts_used = wdir / "tts"
         else:
             mode_lbl = "auto-matched" if profiles else args.voice
             print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
             asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
+            tts_used = wdir / "tts"
 
         total_dur = get_duration(video)
-        dub_wav = wdir / ("dub_hindi_f5_44k.wav" if use_f5 else "dub_hindi_44k.wav")
-        intervals_json = wdir / ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
-        voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
+        dub_name = "dub_hindi_clone_44k.wav" if is_clone else ("dub_hindi_f5_44k.wav" if use_f5 else "dub_hindi_44k.wav")
+        iv_name = "voice_intervals_clone.json" if is_clone else ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
+        dub_wav = wdir / dub_name
+        intervals_json = wdir / iv_name
+        voice_intervals = build_dub_wav(hi_cues, tts_used, total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
 
-        bg_wav = sep_future.result() if sep_future else raw_bg
+        bg_wav = sep_future.result() if sep_future else (bg_ready if bg_ready is not None else raw_bg)
 
     master_wav = wdir / "master_hindi.wav"
     print("[5/5] Mastering (-14.5 LUFS / -1.5 dBTP, ducking, glue)...")

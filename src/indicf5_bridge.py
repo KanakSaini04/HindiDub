@@ -137,8 +137,10 @@ def main() -> int:
     if not items:
         return 0
 
-    registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8-sig"))
-    speakers = registry["speakers"]
+    speakers = {}
+    if REGISTRY_PATH.exists():
+        registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8-sig"))
+        speakers = registry.get("speakers", {})
     model = _load_indicf5()
 
     total = len(items)
@@ -152,20 +154,30 @@ def main() -> int:
         if not text:
             continue
 
-        spk_name = item.get("speaker") or _pick_speaker_name(
-            str(item.get("tag", "male")),
-            str(item.get("emotion", "neutral")),
-            str(item.get("voice", "")),
-        )
-        spk = speakers.get(spk_name) or speakers["Rohit"]
-        ref_wav = SEEDS_DIR / spk["seed_wav"]
-        ref_text = spk["ref_text"]
-
-        if not ref_wav.exists():
-            print(f"[WARN] Missing seed {ref_wav}, falling back to Rohit", flush=True)
-            spk = speakers["Rohit"]
+        custom_ref = item.get("ref_audio")
+        custom_text = str(item.get("ref_text", "")).strip()
+        if custom_ref and Path(custom_ref).exists() and custom_text:
+            ref_wav = Path(custom_ref)
+            ref_text = custom_text
+            spk_name = str(item.get("speaker_id") or "CLONE")
+        else:
+            spk_name = item.get("speaker") or _pick_speaker_name(
+                str(item.get("tag", "male")),
+                str(item.get("emotion", "neutral")),
+                str(item.get("voice", "")),
+            )
+            spk = speakers.get(spk_name) or speakers.get("Rohit")
+            if not spk:
+                print(f"[WARN] No seed available for item {idx}, skipping", flush=True)
+                continue
             ref_wav = SEEDS_DIR / spk["seed_wav"]
             ref_text = spk["ref_text"]
+
+            if not ref_wav.exists():
+                print(f"[WARN] Missing seed {ref_wav}, falling back to Rohit", flush=True)
+                spk = speakers["Rohit"]
+                ref_wav = SEEDS_DIR / spk["seed_wav"]
+                ref_text = spk["ref_text"]
 
         audio = model(text, ref_audio_path=str(ref_wav), ref_text=ref_text)
         sr_in = 24000

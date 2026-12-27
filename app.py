@@ -199,15 +199,22 @@ class HindiDubApp:
 
         opts_row = tk.Frame(card, bg=CARD)
         opts_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 12))
+        tk.Label(opts_row, text="Engine:", bg=CARD, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 6))
+        self.engine_var = tk.StringVar(value="Fast (Edge-TTS)")
+        ttk.Combobox(
+            opts_row, textvariable=self.engine_var,
+            values=["Fast (Edge-TTS)", "Real Characters (IndicF5)"],
+            state="readonly", width=24, font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 16))
         self.auto_voice_var = tk.BooleanVar(value=True)
         tk.Checkbutton(
-            opts_row, text="Auto-match voices (girl/male/elder + emotion)",
+            opts_row, text="Auto-match voices",
             variable=self.auto_voice_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
-        ).pack(side="left", padx=(0, 18))
+        ).pack(side="left", padx=(0, 14))
         self.sep_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
-            opts_row, text="Strip original speech (slower, cleanest)",
+            opts_row, text="Strip original speech",
             variable=self.sep_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
         ).pack(side="left")
@@ -454,6 +461,8 @@ class HindiDubApp:
             "--bg-db", f"{float(self.bg_db_var.get()):.1f}",
             "--duck-db", f"{float(self.duck_db_var.get()):.1f}",
         ]
+        if "IndicF5" in self.engine_var.get():
+            cmd.extend(["--engine", "indicf5"])
         if not self.auto_voice_var.get():
             cmd.append("--no-auto-voice")
         if self.sep_var.get():

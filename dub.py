@@ -11,6 +11,8 @@ from voice_match import analyze_cues
 BASE = Path(r"C:\HindiDub")
 WORK = BASE / "work"
 OUT = BASE / "output"
+INDICF5_PY = Path(r"C:\Paper_cut\.venv\Scripts\python.exe")
+INDICF5_BRIDGE = BASE / "indicf5_bridge.py"
 
 
 def run(cmd, check=True):
@@ -212,27 +214,63 @@ async def gen_tts_all(cues, tts_dir, voice, profiles=None):
     print()
 
 
-def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json):
+def gen_tts_indicf5(cues, tts_dir, profiles):
+    """Generate Hindi lines using read-only Audio_System IndicF5 multi-character seeds."""
+    if not INDICF5_PY.exists() or not INDICF5_BRIDGE.exists():
+        raise RuntimeError(f"IndicF5 bridge not available ({INDICF5_PY} / {INDICF5_BRIDGE})")
+    raw_dir = tts_dir / "indicf5_raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for i, c in enumerate(cues):
+        p = profiles[i] if profiles else {}
+        jobs.append({
+            "text": c["text"],
+            "out_wav": str(raw_dir / f"{i:05d}.wav"),
+            "tag": p.get("tag", "male"),
+            "emotion": p.get("emotion", "neutral"),
+            "voice": p.get("voice", ""),
+        })
+    jobs_file = tts_dir / "indicf5_jobs.json"
+    jobs_file.write_text(json.dumps({"items": jobs}, ensure_ascii=False, indent=2), encoding="utf-8")
+    proc = subprocess.Popen(
+        [str(INDICF5_PY), "-u", str(INDICF5_BRIDGE), str(jobs_file)],
+        cwd=str(BASE),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    if proc.wait() != 0:
+        raise RuntimeError("IndicF5 bridge failed (check log above).")
+
+
+def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5=False):
     if out_wav.exists() and intervals_json.exists():
         print("[4/5] Using cached mastered Hindi voice track.")
         return [tuple(x) for x in json.loads(intervals_json.read_text(encoding="utf-8"))]
 
     print("[4/5] Aligning, shaping & syncing Hindi audio (44.1 kHz stereo)...")
     buf = np.zeros((int((total_dur + 2.0) * SR), 2), dtype=np.float32)
-    wav_dir = tts_dir / "wav"
+    wav_dir = tts_dir / ("wav_f5" if use_indicf5 else "wav")
     wav_dir.mkdir(exist_ok=True)
+    src_dir = (tts_dir / "indicf5_raw") if use_indicf5 else tts_dir
+    src_ext = ".wav" if use_indicf5 else ".mp3"
     voice_intervals = []
     for i, c in enumerate(cues):
-        mp3 = tts_dir / f"{i:05d}.mp3"
-        if not mp3.exists() or mp3.stat().st_size < 200:
+        src_clip = src_dir / f"{i:05d}{src_ext}"
+        if not src_clip.exists() or src_clip.stat().st_size < 200:
             continue
         slot = (cues[i + 1]["start"] - c["start"] - 0.05) if i + 1 < len(cues) else (total_dur - c["start"])
         slot = max(0.5, slot)
-        dur = get_duration(mp3)
+        dur = get_duration(src_clip)
         tempo = min(1.35, max(1.0, dur / slot)) if dur > slot else 1.0
         w = wav_dir / f"{i:05d}.wav"
         if not w.exists():
-            cmd = ["ffmpeg", "-y", "-i", str(mp3), "-ar", str(SR), "-ac", "1"]
+            cmd = ["ffmpeg", "-y", "-i", str(src_clip), "-ar", str(SR), "-ac", "1"]
             if tempo > 1.02:
                 cmd += ["-filter:a", f"atempo={tempo:.3f}"]
             cmd.append(str(w))
@@ -285,6 +323,7 @@ def main():
     ap = argparse.ArgumentParser(description="Free Hindi Video Dubber with Studio Mastering")
     ap.add_argument("input", help="YouTube URL or local video path")
     ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Default/fallback Edge-TTS Hindi voice")
+    ap.add_argument("--engine", choices=["edge", "indicf5"], default="edge", help="Voice engine: edge (fast) or indicf5 (real multi-character voices from Audio_System)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", help="Strip original speech with audio-separator (slower, cleanest dub)")
     ap.add_argument("--bg-db", type=float, default=-6.0, help="Base background level in dB (default: -6.0)")
@@ -305,18 +344,24 @@ def main():
 
     raw_bg = extract_background(video, wdir, separate_vocals=False)
     profiles = None
-    if not args.no_auto_voice:
+    if not args.no_auto_voice or args.engine == "indicf5":
         print("[3/5] Analyzing speaker gender, age & emotion...")
         profiles = analyze_cues(raw_bg, hi_cues, fallback_voice=args.voice)
         (wdir / "voice_profiles.json").write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    mode_lbl = "auto-matched" if profiles else args.voice
-    print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
-    asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
+    use_f5 = args.engine == "indicf5"
+    if use_f5:
+        print("[3/5] Generating Hindi voiceover (IndicF5 multi-character)...")
+        gen_tts_indicf5(hi_cues, wdir / "tts", profiles)
+    else:
+        mode_lbl = "auto-matched" if profiles else args.voice
+        print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
+        asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
 
     total_dur = get_duration(video)
-    dub_wav = wdir / "dub_hindi_44k.wav"
-    voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, wdir / "voice_intervals.json")
+    dub_wav = wdir / ("dub_hindi_f5_44k.wav" if use_f5 else "dub_hindi_44k.wav")
+    intervals_json = wdir / ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
+    voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
 
     bg_wav = extract_background(video, wdir, separate_vocals=args.separate_vocals) if args.separate_vocals else raw_bg
     master_wav = wdir / "master_hindi.wav"

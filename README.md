@@ -21,14 +21,17 @@ HindiDub/
 ├── audio_master.py     # 44.1 kHz stereo DSP, ducking & -14.5 LUFS mastering
 ├── hindidub.ico        # Custom desktop app icon
 ├── README.md           # Project overview
+├── MANUAL.md           # Complete User Manual
 ├── requirements.txt    # Python package list
 ├── LICENSE             # MIT License
+├── CHANGELOG.md        # Version history
+├── CONTRIBUTING.md     # Contribution guidelines
+├── SECURITY.md         # Privacy & security policy
+├── CODE_OF_CONDUCT.md  # Community guidelines
 ├── .gitignore          # Excludes .venv, work, output, cache, binaries
 ├── docs/
-│   ├── MANUAL.md       # Complete User Manual
 │   ├── SRS.md          # Software Requirements Specification
-│   ├── ARCHITECTURE.md # Pipeline diagram & technical design
-│   └── CHANGELOG.md    # Version history
+│   └── ARCHITECTURE.md # Pipeline diagram & technical design
 ├── output/             # Finished Hindi MP4 & .hi.srt subtitles (git-ignored)
 └── work/               # Cached downloads, TTS & intermediates (git-ignored)
 ```
@@ -56,8 +59,11 @@ python dub.py "<youtube_url_or_video_path>" --no-auto-voice --voice hi-IN-SwaraN
 
 ## Documentation
 
-- **[User Manual](docs/MANUAL.md)** — Setup, GUI walkthrough, CLI options, and troubleshooting.
+- **[User Manual](MANUAL.md)** — Setup, GUI walkthrough, CLI options, and troubleshooting.
 - **[SRS](docs/SRS.md)** — Functional & non-functional requirements.
 - **[Architecture](docs/ARCHITECTURE.md)** — End-to-end pipeline diagram and DSP details.
-- **[Changelog](docs/CHANGELOG.md)** — Version history.
+- **[Changelog](CHANGELOG.md)** — Version history.
+- **[Contributing](CONTRIBUTING.md)** — Coding and git guidelines.
+- **[Security Policy](SECURITY.md)** — Privacy & local execution notes.
+- **[Code of Conduct](CODE_OF_CONDUCT.md)** — Community guidelines.
 - **[License](LICENSE)** — MIT License.

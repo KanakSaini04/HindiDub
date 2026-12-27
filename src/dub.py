@@ -478,41 +478,47 @@ def main():
         s_lbl = str(int(start_sec or 0))
         e_lbl = str(int(end_sec)) if end_sec is not None else "end"
         name = f"{name}_{s_lbl}s-{e_lbl}s"
-    transcribe_if_needed(video, srt, model_name=args.whisper_model)
-
-    cues = clean_and_merge(parse_srt(srt))
-    if not cues:
-        sys.exit("No subtitles found to translate.")
-
-    hi_cues = translate_cues(cues, wdir / "hi_cues.json")
-    subs_dir = OUT / "subtitles"
-    subs_dir.mkdir(parents=True, exist_ok=True)
-    hi_srt = subs_dir / f"{name}.hi.srt"
-    write_srt(hi_cues, hi_srt)
-
-    raw_bg = extract_background(video, wdir, separate_vocals=False)
-    profiles = None
-    if not args.no_auto_voice or args.engine == "indicf5":
-        print("[3/5] Analyzing speaker gender, age & emotion...")
-        profiles = analyze_cues(raw_bg, hi_cues, fallback_voice=args.voice)
-        (wdir / "voice_profiles.json").write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    use_f5 = args.engine == "indicf5"
-    if use_f5:
-        print("[3/5] Generating Hindi voiceover (IndicF5 multi-character)...")
-        gen_tts_indicf5(hi_cues, wdir / "tts", profiles)
-    else:
-        mode_lbl = "auto-matched" if profiles else args.voice
-        print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
-        asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
-
-    total_dur = get_duration(video)
-    dub_wav = wdir / ("dub_hindi_f5_44k.wav" if use_f5 else "dub_hindi_44k.wav")
-    intervals_json = wdir / ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
-    voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
-
     use_sep = args.separate_vocals and not args.keep_original_vocals
-    bg_wav = extract_background(video, wdir, separate_vocals=True) if use_sep else raw_bg
+    raw_bg = extract_background(video, wdir, separate_vocals=False)
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as sep_pool:
+        sep_future = sep_pool.submit(extract_background, video, wdir, True) if use_sep else None
+
+        transcribe_if_needed(video, srt, model_name=args.whisper_model)
+
+        cues = clean_and_merge(parse_srt(srt))
+        if not cues:
+            sys.exit("No subtitles found to translate.")
+
+        hi_cues = translate_cues(cues, wdir / "hi_cues.json")
+        subs_dir = OUT / "subtitles"
+        subs_dir.mkdir(parents=True, exist_ok=True)
+        hi_srt = subs_dir / f"{name}.hi.srt"
+        write_srt(hi_cues, hi_srt)
+
+        profiles = None
+        if not args.no_auto_voice or args.engine == "indicf5":
+            print("[3/5] Analyzing speaker gender, age & emotion...")
+            profiles = analyze_cues(raw_bg, hi_cues, fallback_voice=args.voice)
+            (wdir / "voice_profiles.json").write_text(json.dumps(profiles, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        use_f5 = args.engine == "indicf5"
+        if use_f5:
+            print("[3/5] Generating Hindi voiceover (IndicF5 multi-character)...")
+            gen_tts_indicf5(hi_cues, wdir / "tts", profiles)
+        else:
+            mode_lbl = "auto-matched" if profiles else args.voice
+            print(f"[3/5] Generating Hindi voiceover ({mode_lbl})...")
+            asyncio.run(gen_tts_all(hi_cues, wdir / "tts", args.voice, profiles=profiles))
+
+        total_dur = get_duration(video)
+        dub_wav = wdir / ("dub_hindi_f5_44k.wav" if use_f5 else "dub_hindi_44k.wav")
+        intervals_json = wdir / ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
+        voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
+
+        bg_wav = sep_future.result() if sep_future else raw_bg
+
     master_wav = wdir / "master_hindi.wav"
     print("[5/5] Mastering (-14.5 LUFS / -1.5 dBTP, ducking, glue)...")
     master_mix(bg_wav, dub_wav, voice_intervals, master_wav, bg_base_db=args.bg_db, duck_db=args.duck_db)

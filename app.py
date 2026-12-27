@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-HindiDub Desktop App
-Simple native Windows GUI for C:\\HindiDub\\dub.py (zero extra pip deps).
+HindiDub Desktop App (v2.0)
+Modern dark-themed Windows GUI connected live to C:\\HindiDub\\dub.py.
+Zero extra pip dependencies beyond Python's stdlib tkinter + existing venv.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,28 +21,39 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 BASE = Path(__file__).resolve().parent
 DUB_SCRIPT = BASE / "dub.py"
 OUT_DIR = BASE / "output"
+WORK_DIR = BASE / "work"
 ICON_PATH = BASE / "hindidub.ico"
 PYTHON = BASE / ".venv" / "Scripts" / "python.exe"
 if not PYTHON.exists():
     PYTHON = Path(sys.executable)
 
-BG = "#121417"
-CARD = "#1b1f24"
-INPUT_BG = "#0f1115"
-BORDER = "#2b313a"
-TEXT = "#eef1f4"
-MUTED = "#9aa4b2"
+BG = "#0d1117"
+CARD = "#161b22"
+INPUT_BG = "#0b0f14"
+BORDER = "#2a313c"
+TEXT = "#f0f3f6"
+MUTED = "#8b949e"
 ACCENT = "#2563eb"
-DANGER = "#ef4444"
-OK = "#22c55e"
+ACCENT_HOVER = "#1d4ed8"
+DANGER = "#dc2626"
+OK = "#16a34a"
+PILL_IDLE = "#21262d"
+PILL_ACTIVE = "#2563eb"
+PILL_DONE = "#166534"
+
+STEPS = ["1. Video", "2. Translate", "3. Voice", "4. Sync", "5. Master"]
+VOICE_OPTIONS = {
+    "Madhur (Male)": "hi-IN-MadhurNeural",
+    "Swara (Female)": "hi-IN-SwaraNeural",
+}
 
 
 class HindiDubApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("HindiDub")
-        self.root.geometry("760x560")
-        self.root.minsize(640, 480)
+        self.root.geometry("820x660")
+        self.root.minsize(700, 560)
         self.root.configure(bg=BG)
         if ICON_PATH.exists():
             try:
@@ -51,104 +65,242 @@ class HindiDubApp:
         self.is_running = False
         self.canceled = False
         self.started_at = 0.0
+        self.current_step = 0
+        self.step_labels: list[tk.Label] = []
+        self.last_output: Path | None = None
 
+        self._setup_styles()
         self._build_ui()
+        self._refresh_recent()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    def _build_ui(self) -> None:
+    def _setup_styles(self) -> None:
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("TCombobox", fieldbackground=INPUT_BG, background=CARD, foreground=TEXT, arrowcolor=TEXT)
+        style.configure(
+            "TCombobox",
+            fieldbackground=INPUT_BG,
+            background=CARD,
+            foreground=TEXT,
+            arrowcolor=TEXT,
+            bordercolor=BORDER,
+            lightcolor=BORDER,
+            darkcolor=BORDER,
+        )
+        style.map("TCombobox", fieldbackground=[("readonly", INPUT_BG)], foreground=[("readonly", TEXT)])
+        style.configure(
+            "Dub.Horizontal.TProgressbar",
+            troughcolor=INPUT_BG,
+            background=ACCENT,
+            bordercolor=BORDER,
+            lightcolor=ACCENT,
+            darkcolor=ACCENT,
+            thickness=8,
+        )
+        style.configure("TNotebook", background=BG, borderwidth=0)
+        style.configure(
+            "TNotebook.Tab",
+            background=PILL_IDLE,
+            foreground=MUTED,
+            padding=(14, 6),
+            borderwidth=0,
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", CARD)],
+            foreground=[("selected", TEXT)],
+        )
 
-        outer = tk.Frame(self.root, bg=BG, padx=18, pady=16)
+    def _build_ui(self) -> None:
+        outer = tk.Frame(self.root, bg=BG, padx=20, pady=16)
         outer.pack(fill="both", expand=True)
 
-        tk.Label(outer, text="HindiDub", bg=BG, fg=TEXT, font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        # Header
+        hdr = tk.Frame(outer, bg=BG)
+        hdr.pack(fill="x", pady=(0, 12))
+        left_hdr = tk.Frame(hdr, bg=BG)
+        left_hdr.pack(side="left")
+        title_row = tk.Frame(left_hdr, bg=BG)
+        title_row.pack(anchor="w")
+        tk.Label(title_row, text="HindiDub", bg=BG, fg=TEXT, font=("Segoe UI", 18, "bold")).pack(side="left")
         tk.Label(
-            outer,
-            text="Free Hindi video dubber with studio mastering (-14.5 LUFS / ducking)",
+            title_row, text="  v2.0  ", bg=PILL_IDLE, fg=MUTED,
+            font=("Segoe UI", 8, "bold"), padx=4, pady=1,
+        ).pack(side="left", padx=(8, 0), pady=(4, 0))
+        tk.Label(
+            left_hdr,
+            text="Studio-mastered Hindi video dubbing  •  -14.5 LUFS  •  Voice-aware ducking",
             bg=BG, fg=MUTED, font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(0, 12))
+        ).pack(anchor="w")
 
-        card = tk.Frame(outer, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=16, pady=14)
+        # Main Card
+        card = tk.Frame(outer, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=18, pady=16)
         card.pack(fill="x")
 
-        tk.Label(card, text="Video file or YouTube URL", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        tk.Label(card, text="VIDEO FILE OR YOUTUBE URL", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).grid(
+            row=0, column=0, columnspan=4, sticky="w"
+        )
         self.input_var = tk.StringVar()
-        inp_entry = tk.Entry(
+        tk.Entry(
             card, textvariable=self.input_var, bg=INPUT_BG, fg=TEXT,
             insertbackground=TEXT, relief="flat", font=("Segoe UI", 10),
             highlightbackground=BORDER, highlightthickness=1,
-        )
-        inp_entry.grid(row=1, column=0, columnspan=3, sticky="ew", ipady=6, pady=(4, 10))
+        ).grid(row=1, column=0, columnspan=3, sticky="ew", ipady=7, pady=(4, 14))
         tk.Button(
-            card, text="Browse...", command=self._browse, bg=BORDER, fg=TEXT,
-            relief="flat", font=("Segoe UI", 9), padx=12, pady=5, cursor="hand2",
-        ).grid(row=1, column=3, padx=(8, 0), pady=(4, 10), sticky="ew")
+            card, text="Browse...", command=self._browse, bg=PILL_IDLE, fg=TEXT,
+            activebackground=BORDER, activeforeground=TEXT, relief="flat",
+            font=("Segoe UI", 9, "bold"), padx=14, pady=6, cursor="hand2",
+        ).grid(row=1, column=3, padx=(10, 0), pady=(4, 14), sticky="ew")
 
-        tk.Label(card, text="Hindi Voice", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w")
-        self.voice_var = tk.StringVar(value="hi-IN-MadhurNeural")
-        voice_cb = ttk.Combobox(
-            card, textvariable=self.voice_var,
-            values=["hi-IN-MadhurNeural", "hi-IN-SwaraNeural"],
-            state="readonly", font=("Segoe UI", 9),
+        # Voice + Preview
+        tk.Label(card, text="HINDI VOICE", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).grid(row=2, column=0, sticky="w")
+        voice_frame = tk.Frame(card, bg=CARD)
+        voice_frame.grid(row=3, column=0, sticky="ew", pady=(4, 14), padx=(0, 14))
+        self.voice_label_var = tk.StringVar(value="Madhur (Male)")
+        ttk.Combobox(
+            voice_frame, textvariable=self.voice_label_var,
+            values=list(VOICE_OPTIONS.keys()), state="readonly", font=("Segoe UI", 9),
+        ).pack(side="left", fill="x", expand=True)
+        self.preview_btn = tk.Button(
+            voice_frame, text="Preview", command=self._preview_voice,
+            bg=PILL_IDLE, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
+            relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=4, cursor="hand2",
         )
-        voice_cb.grid(row=3, column=0, sticky="ew", pady=(4, 10), padx=(0, 10))
+        self.preview_btn.pack(side="left", padx=(6, 0))
 
-        tk.Label(card, text="BG Level (dB)", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).grid(row=2, column=1, sticky="w")
-        self.bg_db_var = tk.StringVar(value="-6.0")
-        tk.Entry(
-            card, textvariable=self.bg_db_var, bg=INPUT_BG, fg=TEXT,
-            insertbackground=TEXT, relief="flat", font=("Segoe UI", 9),
-            highlightbackground=BORDER, highlightthickness=1, width=10,
-        ).grid(row=3, column=1, sticky="ew", ipady=4, pady=(4, 10), padx=(0, 10))
+        # BG Level Slider
+        bg_hdr = tk.Frame(card, bg=CARD)
+        bg_hdr.grid(row=2, column=1, sticky="ew", padx=(0, 14))
+        tk.Label(bg_hdr, text="BG LEVEL", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left")
+        self.bg_val_lbl = tk.Label(bg_hdr, text="-6.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
+        self.bg_val_lbl.pack(side="right")
+        self.bg_db_var = tk.DoubleVar(value=-6.0)
+        tk.Scale(
+            card, from_=-24.0, to=0.0, resolution=0.5, orient="horizontal",
+            variable=self.bg_db_var, showvalue=False, bg=CARD, fg=TEXT,
+            troughcolor=INPUT_BG, highlightthickness=0, activebackground=ACCENT,
+            command=lambda v: self.bg_val_lbl.configure(text=f"{float(v):.1f} dB"),
+        ).grid(row=3, column=1, sticky="ew", pady=(2, 14), padx=(0, 14))
 
-        tk.Label(card, text="Ducking (dB)", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).grid(row=2, column=2, sticky="w")
-        self.duck_db_var = tk.StringVar(value="-12.0")
-        tk.Entry(
-            card, textvariable=self.duck_db_var, bg=INPUT_BG, fg=TEXT,
-            insertbackground=TEXT, relief="flat", font=("Segoe UI", 9),
-            highlightbackground=BORDER, highlightthickness=1, width=10,
-        ).grid(row=3, column=2, sticky="ew", ipady=4, pady=(4, 10))
+        # Ducking Slider
+        dk_hdr = tk.Frame(card, bg=CARD)
+        dk_hdr.grid(row=2, column=2, columnspan=2, sticky="ew")
+        tk.Label(dk_hdr, text="DUCKING", bg=CARD, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left")
+        self.dk_val_lbl = tk.Label(dk_hdr, text="-12.0 dB", bg=CARD, fg=TEXT, font=("Segoe UI", 8, "bold"))
+        self.dk_val_lbl.pack(side="right")
+        self.duck_db_var = tk.DoubleVar(value=-12.0)
+        tk.Scale(
+            card, from_=-24.0, to=0.0, resolution=0.5, orient="horizontal",
+            variable=self.duck_db_var, showvalue=False, bg=CARD, fg=TEXT,
+            troughcolor=INPUT_BG, highlightthickness=0, activebackground=ACCENT,
+            command=lambda v: self.dk_val_lbl.configure(text=f"{float(v):.1f} dB"),
+        ).grid(row=3, column=2, columnspan=2, sticky="ew", pady=(2, 14))
 
         self.sep_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
-            card, text="Strip original speech (--separate-vocals, slower)",
+            card, text="Strip original speech (--separate-vocals, cleanest audio, slower)",
             variable=self.sep_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
-        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 10))
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(0, 12))
 
+        # Step Pills + Progress Bar
+        pill_row = tk.Frame(card, bg=CARD)
+        pill_row.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+        for i, label in enumerate(STEPS):
+            lbl = tk.Label(
+                pill_row, text=label, bg=PILL_IDLE, fg=MUTED,
+                font=("Segoe UI", 8, "bold"), padx=10, pady=4,
+            )
+            lbl.pack(side="left", expand=True, fill="x", padx=(0 if i == 0 else 4, 0))
+            self.step_labels.append(lbl)
+
+        self.progress = ttk.Progressbar(
+            card, style="Dub.Horizontal.TProgressbar", mode="determinate", maximum=100, value=0
+        )
+        self.progress.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(0, 14))
+
+        # Actions
         btn_row = tk.Frame(card, bg=CARD)
-        btn_row.grid(row=5, column=0, columnspan=4, sticky="ew")
+        btn_row.grid(row=7, column=0, columnspan=4, sticky="ew")
 
         self.go_btn = tk.Button(
             btn_row, text="Start Dub", command=self._toggle_run,
-            bg=ACCENT, fg="#ffffff", relief="flat",
-            font=("Segoe UI", 10, "bold"), padx=20, pady=7, cursor="hand2",
+            bg=ACCENT, fg="#ffffff", activebackground=ACCENT_HOVER, activeforeground="#ffffff",
+            relief="flat", font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2",
         )
         self.go_btn.pack(side="left")
 
+        self.play_btn = tk.Button(
+            btn_row, text="Play Latest", command=self._play_latest,
+            bg=PILL_IDLE, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
+            relief="flat", font=("Segoe UI", 9, "bold"), padx=14, pady=8, cursor="hand2",
+        )
+        self.play_btn.pack(side="left", padx=(10, 0))
+
         tk.Button(
             btn_row, text="Open Output", command=self._open_output,
-            bg=BORDER, fg=TEXT, relief="flat",
-            font=("Segoe UI", 9), padx=14, pady=7, cursor="hand2",
-        ).pack(side="left", padx=(10, 0))
+            bg=PILL_IDLE, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
+            relief="flat", font=("Segoe UI", 9), padx=14, pady=8, cursor="hand2",
+        ).pack(side="left", padx=(8, 0))
 
-        self.status_lbl = tk.Label(btn_row, text="Ready.", bg=CARD, fg=MUTED, font=("Segoe UI", 9))
+        self.status_lbl = tk.Label(btn_row, text="Ready.", bg=CARD, fg=MUTED, font=("Segoe UI", 9, "bold"))
         self.status_lbl.pack(side="right")
 
         card.columnconfigure(0, weight=3)
-        card.columnconfigure(1, weight=1)
-        card.columnconfigure(2, weight=1)
+        card.columnconfigure(1, weight=2)
+        card.columnconfigure(2, weight=2)
         card.columnconfigure(3, weight=0)
 
-        tk.Label(outer, text="Log", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(12, 4))
+        # Bottom Tabs: Recent Dubs & Live Log
+        self.tabs = ttk.Notebook(outer)
+        self.tabs.pack(fill="both", expand=True, pady=(14, 0))
+
+        recent_tab = tk.Frame(self.tabs, bg=CARD, padx=12, pady=10)
+        log_tab = tk.Frame(self.tabs, bg=CARD, padx=10, pady=10)
+        self.tabs.add(recent_tab, text="Recent Dubs")
+        self.tabs.add(log_tab, text="Live Log")
+
+        r_bar = tk.Frame(recent_tab, bg=CARD)
+        r_bar.pack(fill="x", pady=(0, 6))
+        tk.Label(r_bar, text="Double-click a video to play", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        tk.Button(
+            r_bar, text="Refresh", command=self._refresh_recent,
+            bg=PILL_IDLE, fg=TEXT, relief="flat", font=("Segoe UI", 8), padx=10, pady=3, cursor="hand2",
+        ).pack(side="right")
+        tk.Button(
+            r_bar, text="Play Selected", command=self._play_selected,
+            bg=PILL_IDLE, fg=TEXT, relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=3, cursor="hand2",
+        ).pack(side="right", padx=(0, 6))
+
+        self.recent_list = tk.Listbox(
+            recent_tab, bg=INPUT_BG, fg=TEXT, selectbackground=ACCENT, selectforeground="#ffffff",
+            relief="flat", font=("Segoe UI", 9), highlightbackground=BORDER, highlightthickness=1,
+            activestyle="none",
+        )
+        self.recent_list.pack(fill="both", expand=True)
+        self.recent_list.bind("<Double-Button-1>", lambda _e: self._play_selected())
+        self.recent_paths: list[Path] = []
+
         self.log = scrolledtext.ScrolledText(
-            outer, bg=INPUT_BG, fg=TEXT, insertbackground=TEXT,
+            log_tab, bg=INPUT_BG, fg=TEXT, insertbackground=TEXT,
             relief="flat", font=("Consolas", 9),
             highlightbackground=BORDER, highlightthickness=1, state="disabled",
         )
         self.log.pack(fill="both", expand=True)
+
+    def _set_step(self, step: int) -> None:
+        """Highlight steps 1..5 (0 = reset, 6 = all done)."""
+        self.current_step = step
+        for idx, lbl in enumerate(self.step_labels, start=1):
+            if step == 6 or idx < step:
+                lbl.configure(bg=PILL_DONE, fg="#dcfce7")
+            elif idx == step:
+                lbl.configure(bg=PILL_ACTIVE, fg="#ffffff")
+            else:
+                lbl.configure(bg=PILL_IDLE, fg=MUTED)
+        pct = 0 if step <= 0 else (100 if step >= 6 else min(95, (step - 1) * 20 + 10))
+        self.progress["value"] = pct
 
     def _browse(self) -> None:
         path = filedialog.askopenfilename(
@@ -162,11 +314,66 @@ class HindiDubApp:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         os.startfile(str(OUT_DIR))
 
+    def _refresh_recent(self) -> None:
+        self.recent_list.delete(0, "end")
+        self.recent_paths = []
+        if not OUT_DIR.exists():
+            return
+        files = sorted(
+            [p for p in OUT_DIR.glob("*.mp4") if p.is_file()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for p in files:
+            mb = p.stat().st_size / (1024.0 * 1024.0)
+            self.recent_list.insert("end", f"  {p.name}   ({mb:.1f} MB)")
+            self.recent_paths.append(p)
+        if self.recent_paths:
+            self.last_output = self.recent_paths[0]
+
+    def _play_selected(self) -> None:
+        sel = self.recent_list.curselection()
+        if not sel:
+            self._play_latest()
+            return
+        path = self.recent_paths[sel[0]]
+        if path.exists():
+            os.startfile(str(path))
+
+    def _play_latest(self) -> None:
+        self._refresh_recent()
+        if self.last_output and self.last_output.exists():
+            os.startfile(str(self.last_output))
+        else:
+            messagebox.showinfo("HindiDub", "No dubbed videos yet.")
+
+    def _preview_voice(self) -> None:
+        voice = VOICE_OPTIONS[self.voice_label_var.get()]
+        self.preview_btn.configure(state="disabled", text="...")
+        threading.Thread(target=self._preview_worker, args=(voice,), daemon=True).start()
+
+    def _preview_worker(self, voice: str) -> None:
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        out_mp3 = WORK_DIR / f"preview_{voice}.mp3"
+        sample = "नमस्ते, यह हिंदी डब आवाज का एक छोटा नमूना है।"
+        try:
+            if not out_mp3.exists():
+                import edge_tts
+                asyncio.run(edge_tts.Communicate(sample, voice).save(str(out_mp3)))
+            os.startfile(str(out_mp3))
+        except Exception as exc:
+            self.root.after(0, lambda: messagebox.showerror("HindiDub", f"Voice preview failed:\n{exc}"))
+        finally:
+            self.root.after(0, lambda: self.preview_btn.configure(state="normal", text="Preview"))
+
     def _append_log(self, text: str) -> None:
         self.log.configure(state="normal")
         self.log.insert("end", text)
         self.log.see("end")
         self.log.configure(state="disabled")
+        m = re.search(r"\[([1-5])/5\]", text)
+        if m:
+            self._set_step(int(m.group(1)))
 
     def _clear_log(self) -> None:
         self.log.configure(state="normal")
@@ -176,15 +383,16 @@ class HindiDubApp:
     def _set_running_ui(self, running: bool) -> None:
         self.is_running = running
         if running:
-            self.go_btn.configure(text="Cancel", bg=DANGER)
+            self.go_btn.configure(text="Cancel", bg=DANGER, activebackground="#b91c1c")
         else:
-            self.go_btn.configure(text="Start Dub", bg=ACCENT)
+            self.go_btn.configure(text="Start Dub", bg=ACCENT, activebackground=ACCENT_HOVER)
 
     def _tick_timer(self) -> None:
         if not self.is_running:
             return
         sec = int(time.perf_counter() - self.started_at)
-        self.status_lbl.configure(text=f"Running... {sec}s", fg=MUTED)
+        step_txt = f"Step {self.current_step}/5  •  " if 1 <= self.current_step <= 5 else ""
+        self.status_lbl.configure(text=f"{step_txt}{sec}s", fg=MUTED)
         self.root.after(500, self._tick_timer)
 
     def _toggle_run(self) -> None:
@@ -206,23 +414,20 @@ class HindiDubApp:
         if not inp:
             messagebox.showwarning("HindiDub", "Please enter a YouTube URL or pick a video file.")
             return
-        try:
-            bg_db = float(self.bg_db_var.get().strip())
-            duck_db = float(self.duck_db_var.get().strip())
-        except ValueError:
-            messagebox.showwarning("HindiDub", "BG Level and Ducking must be numbers (e.g. -6.0 and -12.0).")
-            return
 
+        voice = VOICE_OPTIONS[self.voice_label_var.get()]
         cmd = [
             str(PYTHON), "-u", str(DUB_SCRIPT), inp,
-            "--voice", self.voice_var.get(),
-            "--bg-db", str(bg_db),
-            "--duck-db", str(duck_db),
+            "--voice", voice,
+            "--bg-db", f"{float(self.bg_db_var.get()):.1f}",
+            "--duck-db", f"{float(self.duck_db_var.get()):.1f}",
         ]
         if self.sep_var.get():
             cmd.append("--separate-vocals")
 
         self._clear_log()
+        self._set_step(1)
+        self.tabs.select(1)
         self.canceled = False
         self.started_at = time.perf_counter()
         self._set_running_ui(True)
@@ -243,8 +448,7 @@ class HindiDubApp:
             )
             assert self.proc.stdout is not None
             for line in self.proc.stdout:
-                cleaned = line.replace("\r", "\n")
-                self.root.after(0, self._append_log, cleaned)
+                self.root.after(0, self._append_log, line.replace("\r", "\n"))
             rc = self.proc.wait()
         except Exception as exc:
             self.root.after(0, self._append_log, f"\nError: {exc}\n")
@@ -255,10 +459,14 @@ class HindiDubApp:
 
     def _on_finished(self, rc: int, elapsed: float) -> None:
         self._set_running_ui(False)
+        self._refresh_recent()
         if self.canceled:
+            self._set_step(0)
             self.status_lbl.configure(text="Canceled.", fg=MUTED)
             self._append_log("\n[Canceled]\n")
         elif rc == 0:
+            self._set_step(6)
+            self.tabs.select(0)
             self.status_lbl.configure(text=f"Done in {elapsed}s", fg=OK)
         else:
             self.status_lbl.configure(text=f"Failed (exit {rc})", fg=DANGER)

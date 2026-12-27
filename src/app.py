@@ -236,7 +236,7 @@ class HindiDubApp:
             variable=self.auto_voice_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
             activebackground=CARD, activeforeground=TEXT, font=("Segoe UI", 9),
         ).pack(side="left", padx=(0, 14))
-        self.sep_var = tk.BooleanVar(value=False)
+        self.sep_var = tk.BooleanVar(value=True)
         tk.Checkbutton(
             opts_row, text="Strip original speech",
             variable=self.sep_var, bg=CARD, fg=TEXT, selectcolor=INPUT_BG,
@@ -510,6 +510,8 @@ class HindiDubApp:
             cmd.append("--no-auto-voice")
         if self.sep_var.get():
             cmd.append("--separate-vocals")
+        else:
+            cmd.append("--keep-original-vocals")
         if self.start_var.get().strip():
             cmd.extend(["--start", self.start_var.get().strip()])
         if self.end_var.get().strip():

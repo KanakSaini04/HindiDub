@@ -459,7 +459,8 @@ def main():
     ap.add_argument("--voice", default="hi-IN-MadhurNeural", help="Default/fallback Edge-TTS Hindi voice")
     ap.add_argument("--engine", choices=["edge", "indicf5"], default="edge", help="Voice engine: edge (fast) or indicf5 (real multi-character voices from Audio_System)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
-    ap.add_argument("--separate-vocals", action="store_true", help="Strip original speech with audio-separator (slower, cleanest dub)")
+    ap.add_argument("--separate-vocals", action="store_true", default=True, help="Strip original speech with audio-separator (default: ON)")
+    ap.add_argument("--keep-original-vocals", action="store_true", help="Skip vocal separation and mix over ducked original audio")
     ap.add_argument("--whisper-model", default="large-v3-turbo", help="Whisper model (default: large-v3-turbo, fallback: medium)")
     ap.add_argument("--start", default="", help="Optional trim start time (e.g. 00:30 or 30)")
     ap.add_argument("--end", default="", help="Optional trim end time (e.g. 02:00 or 120)")
@@ -508,7 +509,8 @@ def main():
     intervals_json = wdir / ("voice_intervals_f5.json" if use_f5 else "voice_intervals.json")
     voice_intervals = build_dub_wav(hi_cues, wdir / "tts", total_dur, dub_wav, intervals_json, use_indicf5=use_f5)
 
-    bg_wav = extract_background(video, wdir, separate_vocals=args.separate_vocals) if args.separate_vocals else raw_bg
+    use_sep = args.separate_vocals and not args.keep_original_vocals
+    bg_wav = extract_background(video, wdir, separate_vocals=True) if use_sep else raw_bg
     master_wav = wdir / "master_hindi.wav"
     print("[5/5] Mastering (-14.5 LUFS / -1.5 dBTP, ducking, glue)...")
     master_mix(bg_wav, dub_wav, voice_intervals, master_wav, bg_base_db=args.bg_db, duck_db=args.duck_db)

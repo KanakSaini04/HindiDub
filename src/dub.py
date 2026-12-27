@@ -399,6 +399,61 @@ def gen_tts_indicf5(cues, tts_dir, profiles, speaker_refs=None):
         print(line, end="", flush=True)
     if proc.wait() != 0:
         raise RuntimeError("IndicF5 bridge failed (check log above).")
+    _fix_glitched_indicf5_clips(cues, raw_dir, profiles)
+
+
+def _is_glitched_wav(wav_path):
+    """Detect empty, clipped, or high-frequency screech glitches in an IndicF5 clip."""
+    if not wav_path.exists() or wav_path.stat().st_size < 1000:
+        return True
+    try:
+        sig, sr = sf.read(str(wav_path), dtype="float32")
+    except Exception:
+        return True
+    if sig.ndim > 1:
+        sig = np.mean(sig, axis=1)
+    if sig.size < int(sr * 0.18):
+        return True
+    rms = float(np.sqrt(np.mean(sig * sig) + 1e-12))
+    if rms < 0.005:
+        return True
+    zcr = float(np.mean(np.abs(np.diff(np.sign(sig))) > 0))
+    return zcr > 0.32
+
+
+def _fix_glitched_indicf5_clips(cues, raw_dir, profiles):
+    """Regenerate 1-word or glitched IndicF5 clips cleanly using Edge-TTS."""
+    bad = []
+    for i, c in enumerate(cues):
+        text = c["text"].strip()
+        w = raw_dir / f"{i:05d}.wav"
+        if len(text.split()) <= 1 or _is_glitched_wav(w):
+            bad.append(i)
+    if not bad:
+        return
+    print(f"      Auto-fixing {len(bad)} short/glitched IndicF5 line(s) with Edge-TTS...", flush=True)
+
+    async def _regen_one(idx):
+        p = profiles[idx] if profiles and idx < len(profiles) else {}
+        voice = p.get("voice") or "hi-IN-MadhurNeural"
+        mp3 = raw_dir / f"{idx:05d}_edge.mp3"
+        wav = raw_dir / f"{idx:05d}.wav"
+        await edge_tts.Communicate(
+            cues[idx]["text"], voice,
+            rate=p.get("rate", "+0%"),
+            pitch=p.get("pitch", "+0Hz"),
+            volume=p.get("volume", "+0%"),
+        ).save(str(mp3))
+        run(["ffmpeg", "-y", "-i", str(mp3), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)])
+        try:
+            mp3.unlink()
+        except OSError:
+            pass
+
+    async def _regen_all():
+        await asyncio.gather(*(_regen_one(i) for i in bad))
+
+    asyncio.run(_regen_all())
 
 
 def _trim_silence(samples, sr, thresh_db=-42.0, pad_sec=0.04):
@@ -444,8 +499,18 @@ def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5
         src_clip = src_dir / f"{i:05d}{src_ext}"
         if not src_clip.exists() or src_clip.stat().st_size < 200:
             continue
-        slot = (cues[i + 1]["start"] - c["start"] - 0.06) if i + 1 < len(cues) else (total_dur - c["start"])
-        slot = max(0.35, slot)
+        is_last = (i == len(cues) - 1)
+        start_t = c["start"]
+        if is_last:
+            prev_end = voice_intervals[-1][1] if voice_intervals else 0.0
+            # Give the final line up to 0.5s extra breathing room if silence precedes it
+            if total_dur - start_t < 2.2:
+                start_t = max(prev_end + 0.08, start_t - 0.5)
+            slot = max(0.5, total_dur - start_t - 0.08)
+            max_tempo = 2.6
+        else:
+            slot = max(0.35, cues[i + 1]["start"] - start_t - 0.06)
+            max_tempo = 2.25
         # First decode & trim dead air so we only speed up actual speech
         w_trim = wav_dir / f"{i:05d}_trim.wav"
         w = wav_dir / f"{i:05d}.wav"
@@ -455,7 +520,7 @@ def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5
             trimmed = _trim_silence(raw_s, raw_sr)
             sf.write(str(w_trim), trimmed, raw_sr, subtype="FLOAT")
             dur = len(trimmed) / max(1, raw_sr)
-            tempo = min(2.25, max(1.0, dur / slot)) if dur > slot else 1.0
+            tempo = min(max_tempo, max(1.0, dur / slot)) if dur > slot else 1.0
             flt = _atempo_chain(tempo)
             cmd = ["ffmpeg", "-y", "-i", str(w_trim), "-ar", str(SR), "-ac", "1"]
             if flt:
@@ -476,7 +541,7 @@ def build_dub_wav(cues, tts_dir, total_dur, out_wav, intervals_json, use_indicf5
             if fade_n > 1:
                 ramp = 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
                 shaped[-fade_n:] *= ramp[:, None] if shaped.ndim > 1 else ramp
-        pos = int(c["start"] * SR)
+        pos = int(start_t * SR)
         end = min(len(buf), pos + len(shaped))
         if end > pos:
             buf[pos:end] += shaped[:end - pos]

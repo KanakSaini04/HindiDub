@@ -32,6 +32,7 @@ python dub.py "<input_url_or_path>" [options]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--voice` | `hi-IN-MadhurNeural` | Default/fallback Edge-TTS Hindi voice |
+| `--engine` | `edge` | TTS engine (`edge` for Edge-TTS cloud, `indicf5` for IndicF5 character seeds) |
 | `--no-auto-voice` | off | Turn off automatic gender/age/emotion voice matching |
 | `--separate-vocals` | off | Strip original vocals using `audio-separator` |
 | `--bg-db` | `-6.0` | Base background level in dB |

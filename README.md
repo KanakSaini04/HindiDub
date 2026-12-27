@@ -19,6 +19,7 @@ HindiDub/
 ├── dub.py              # Core dubbing pipeline (download/transcribe/translate/TTS/mux)
 ├── voice_match.py      # Automatic gender, age & emotion voice matching
 ├── audio_master.py     # 44.1 kHz stereo DSP, ducking & -14.5 LUFS mastering
+├── indicf5_bridge.py   # Multi-character IndicF5 TTS seed bridge
 ├── hindidub.ico        # Custom desktop app icon
 ├── README.md           # Project overview
 ├── MANUAL.md           # Complete User Manual

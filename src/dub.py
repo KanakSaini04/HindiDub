@@ -199,41 +199,77 @@ def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
     write_srt(cues, srt)
 
 
+def _has_devanagari(text):
+    return any("\u0900" <= ch <= "\u097f" for ch in text)
+
+
+def _translate_gtx(text):
+    import urllib.parse, urllib.request
+    q = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": "hi", "dt": "t", "q": text})
+    url = f"https://translate.googleapis.com/translate_a/single?{q}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return "".join(part[0] for part in data[0] if part and part[0]).strip()
+
+
 def translate_cues(cues, cache_json):
     if cache_json.exists():
-        print("[2/5] Using cached Hindi translation.")
-        return json.loads(cache_json.read_text(encoding="utf-8"))
-    print(f"[2/5] Translating {len(cues)} lines to Hindi...")
+        cached = json.loads(cache_json.read_text(encoding="utf-8"))
+        if cached and any(_has_devanagari(c.get("text", "")) for c in cached):
+            print("[2/5] Using cached Hindi translation.")
+            return cached
+        print("[2/5] Cached translation had no Hindi text — re-translating...", flush=True)
+    print(f"[2/5] Translating {len(cues)} lines to Hindi...", flush=True)
     tr = GoogleTranslator(source="auto", target="hi")
     out, batch_size = [], 20
+    failed = 0
     for i in range(0, len(cues), batch_size):
         chunk = cues[i:i + batch_size]
         texts = [c["text"] for c in chunk]
         translated = None
-        for _ in range(3):
+        for _ in range(2):
             try:
                 res = tr.translate("\n<<<SEP>>>\n".join(texts))
                 parts = [p.strip() for p in res.split("<<<SEP>>>")]
-                if len(parts) == len(chunk):
+                if len(parts) == len(chunk) and any(_has_devanagari(p) for p in parts):
                     translated = parts
                     break
-            except Exception:
-                time.sleep(1.5)
+            except Exception as exc:
+                print(f"      Batch translate error: {exc}", flush=True)
+                time.sleep(1.0)
         if translated is None:
             translated = []
             for t in texts:
-                for _ in range(3):
-                    try:
-                        translated.append(tr.translate(t) or t)
-                        break
-                    except Exception:
-                        time.sleep(1.0)
-                else:
-                    translated.append(t)
+                hi = None
+                try:
+                    cand = _translate_gtx(t)
+                    if cand and _has_devanagari(cand):
+                        hi = cand
+                except Exception as exc:
+                    print(f"      GTX translate error: {exc}", flush=True)
+                if not hi:
+                    for _ in range(2):
+                        try:
+                            cand = tr.translate(t)
+                            if cand and _has_devanagari(cand):
+                                hi = cand
+                                break
+                        except Exception as exc:
+                            print(f"      Line translate error: {exc}", flush=True)
+                            time.sleep(1.0)
+                if not hi:
+                    failed += 1
+                    hi = t
+                translated.append(hi)
         for c, hi in zip(chunk, translated):
             out.append({"start": c["start"], "end": c["end"], "text": hi})
         print(f"      Translated {min(i + batch_size, len(cues))}/{len(cues)}", flush=True)
     print()
+    if out and not any(_has_devanagari(c["text"]) for c in out):
+        raise RuntimeError("Hindi translation failed (no Hindi text returned). Check your internet connection and try again.")
+    if failed:
+        print(f"      Warning: {failed}/{len(out)} line(s) could not be translated to Hindi.", flush=True)
     cache_json.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     return out
 

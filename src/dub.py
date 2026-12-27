@@ -398,7 +398,7 @@ def extract_background(video, wdir, separate_vocals=False):
     try:
         from audio_separator.separator import Separator
         sep = Separator(output_dir=str(sep_dir), output_format="WAV")
-        sep.load_model()
+        sep.load_model("UVR-MDX-NET-Inst_HQ_3.onnx")
         outputs = sep.separate(str(raw_bg))
         inst = next((sep_dir / f for f in outputs if "instrumental" in f.lower() or "no_vocals" in f.lower()), None)
         if inst and inst.exists():

@@ -132,15 +132,27 @@ def prepare_input(inp):
         return wdir, src, wdir / "source.srt", safe_name(src.stem)
 
 
-def transcribe_if_needed(video, srt):
+def transcribe_if_needed(video, srt, model_name="large-v3-turbo"):
     if srt.exists() and srt.stat().st_size > 20:
         return
-    print("[1/5] No captions found — running faster-whisper (medium)...")
     import ctranslate2
     from faster_whisper import WhisperModel
     use_cuda = ctranslate2.get_cuda_device_count() > 0
-    model = WhisperModel("medium", device="cuda" if use_cuda else "cpu", compute_type="int8_float16" if use_cuda else "int8")
-    segs, _ = model.transcribe(str(video), vad_filter=True)
+    device = "cuda" if use_cuda else "cpu"
+    ctype = "int8_float16" if use_cuda else "int8"
+    model = None
+    for name in (model_name, "medium"):
+        try:
+            print(f"[1/5] No captions found — running faster-whisper ({name})...", flush=True)
+            model = WhisperModel(name, device=device, compute_type=ctype)
+            break
+        except Exception as exc:
+            print(f"      Model {name} failed ({exc}); trying fallback...", flush=True)
+    if model is None:
+        raise RuntimeError("Could not load faster-whisper model.")
+    segs, info = model.transcribe(str(video), vad_filter=True, beam_size=5)
+    if getattr(info, "language", None):
+        print(f"      Detected language: {info.language}", flush=True)
     cues = [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segs if s.text.strip()]
     write_srt(cues, srt)
 
@@ -370,6 +382,7 @@ def main():
     ap.add_argument("--engine", choices=["edge", "indicf5"], default="edge", help="Voice engine: edge (fast) or indicf5 (real multi-character voices from Audio_System)")
     ap.add_argument("--no-auto-voice", action="store_true", help="Disable auto gender/age/emotion voice matching")
     ap.add_argument("--separate-vocals", action="store_true", help="Strip original speech with audio-separator (slower, cleanest dub)")
+    ap.add_argument("--whisper-model", default="large-v3-turbo", help="Whisper model (default: large-v3-turbo, fallback: medium)")
     ap.add_argument("--start", default="", help="Optional trim start time (e.g. 00:30 or 30)")
     ap.add_argument("--end", default="", help="Optional trim end time (e.g. 02:00 or 120)")
     ap.add_argument("--bg-db", type=float, default=-6.0, help="Base background level in dB (default: -6.0)")
@@ -386,7 +399,7 @@ def main():
         s_lbl = str(int(start_sec or 0))
         e_lbl = str(int(end_sec)) if end_sec is not None else "end"
         name = f"{name}_{s_lbl}s-{e_lbl}s"
-    transcribe_if_needed(video, srt)
+    transcribe_if_needed(video, srt, model_name=args.whisper_model)
 
     cues = clean_and_merge(parse_srt(srt))
     if not cues:

@@ -547,7 +547,22 @@ class HindiDubApp:
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
     root = tk.Tk()
+    if sys.platform == "win32":
+        try:
+            dpi = root.winfo_fpixels("1i")
+            root.tk.call("tk", "scaling", dpi / 72.0)
+        except Exception:
+            pass
     HindiDubApp(root)
     root.mainloop()
 

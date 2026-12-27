@@ -23,7 +23,11 @@ import numpy as np
 import soundfile as sf
 import torch
 
-SEEDS_DIR = Path(r"C:\Paper_cut\Audio_System\1-Voice_Engine\seeds")
+import os
+
+_DEFAULT_SEEDS = Path(__file__).resolve().parent.parent / "seeds"
+_FALLBACK_SEEDS = Path(r"C:\Paper_cut\Audio_System\1-Voice_Engine\seeds")
+SEEDS_DIR = Path(os.environ.get("HINDIDUB_SEEDS_DIR", str(_DEFAULT_SEEDS if _DEFAULT_SEEDS.exists() else _FALLBACK_SEEDS)))
 REGISTRY_PATH = SEEDS_DIR / "seed_registry.json"
 
 

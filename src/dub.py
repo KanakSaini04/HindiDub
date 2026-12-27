@@ -11,7 +11,9 @@ from voice_match import analyze_cues
 BASE = Path(__file__).resolve().parent.parent
 WORK = BASE / "work"
 OUT = BASE / "output"
-INDICF5_PY = Path(r"C:\Paper_cut\.venv\Scripts\python.exe")
+INDICF5_PY = Path(os.environ.get("HINDIDUB_INDICF5_PY", r"C:\Paper_cut\.venv\Scripts\python.exe"))
+if not INDICF5_PY.exists():
+    INDICF5_PY = Path(sys.executable)
 INDICF5_BRIDGE = BASE / "src" / "indicf5_bridge.py"
 
 
